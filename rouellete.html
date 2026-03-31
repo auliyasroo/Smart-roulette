@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Roulette</title>
+
+<style>
+body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: #f5f6fa;
+    text-align: center;
+}
+
+.container {
+    max-width: 400px;
+    margin: auto;
+    padding: 20px;
+}
+
+.card {
+    background: white;
+    padding: 16px;
+    border-radius: 16px;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+    margin-bottom: 16px;
+}
+
+#wheelContainer {
+    position: relative;
+    margin: 20px auto;
+    width: 300px;
+    height: 300px;
+}
+
+canvas {
+    border-radius: 50%;
+    filter: drop-shadow(0 6px 10px rgba(0,0,0,0.15));
+}
+
+#pointer {
+    position: absolute;
+    right: -10px;
+    top: 50%;
+    transform: translateY(-50%);
+    border-top: 10px solid transparent;
+    border-bottom: 10px solid transparent;
+    border-right: 20px solid #ff7a7a;
+}
+
+button {
+    padding: 10px 16px;
+    margin: 6px;
+    border: none;
+    background: linear-gradient(135deg, #6ea8fe, #4a90e2);
+    color: white;
+    border-radius: 10px;
+    font-weight: 600;
+}
+
+input {
+    padding: 10px;
+    margin: 5px;
+    width: 60%;
+    border-radius: 10px;
+    border: 1px solid #ddd;
+}
+
+.name-item {
+    display: flex;
+    justify-content: space-between;
+    margin: 6px 0;
+    align-items: center;
+}
+
+.bubble {
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-weight: 500;
+    color: #333;
+}
+
+#popup {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(0);
+    background: white;
+    padding: 22px 30px;
+    border-radius: 20px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.2);
+    font-size: 24px;
+    font-weight: 600;
+    transition: 0.3s ease;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<div class="card">
+    <h2>🎯 Smart Roulette</h2>
+</div>
+
+<div class="card">
+    <div id="wheelContainer">
+        <canvas id="wheel" width="300" height="300"></canvas>
+        <div id="pointer"></div>
+    </div>
+    <button onclick="spin()">SPIN</button>
+    <div id="result"></div>
+</div>
+
+<div class="card">
+    <input id="nameInput" placeholder="Enter name">
+    <button onclick="addName()">Add</button>
+    <div id="list"></div>
+</div>
+
+<div class="card">
+    <h3>🏆 Winners</h3>
+    <div id="winners"></div>
+</div>
+
+</div>
+
+<div id="popup"></div>
+
+<script>
+const canvas = document.getElementById("wheel");
+const ctx = canvas.getContext("2d");
+
+let names = [];
+let winners = [];
+let angle = 0;
+let spinning = false;
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function clickSound(freq = 1000, duration = 0.02) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+
+    osc.type = "square";
+    osc.frequency.value = freq;
+
+    gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+
+    osc.start();
+    osc.stop(audioCtx.currentTime + duration);
+}
+
+function finalClick(){
+    clickSound(400, 0.06);
+}
+
+function formatName(name) {
+    return name.charAt(0).toUpperCase() + name.slice(1).toLowerCase();
+}
+
+function easeOutCubic(t) {
+    return 1 - Math.pow(1 - t, 3);
+}
+
+function getGradient(i, total) {
+    const hue = i * 360 / total;
+    let g = ctx.createLinearGradient(0,0,300,300);
+    g.addColorStop(0, `hsl(${hue}, 60%, 85%)`);
+    g.addColorStop(1, `hsl(${hue}, 60%, 70%)`);
+    return g;
+}
+
+function drawWheel() {
+    ctx.clearRect(0,0,300,300);
+
+    const cx = 150, cy = 150;
+    const r = 150, innerR = 30;
+
+    if (names.length === 0) {
+        ctx.fillStyle = "#eee";
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, 2*Math.PI);
+        ctx.fill();
+
+        ctx.fillStyle = "#111";
+        ctx.font = "16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("No names", cx, cy);
+        return;
+    }
+
+    const arc = 2*Math.PI / names.length;
+    const baseFont = r * 0.12;
+
+    for (let i = 0; i < names.length; i++) {
+        const start = i * arc + angle;
+        const end = start + arc;
+        const mid = start + arc/2;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, start, end);
+        ctx.arc(cx, cy, innerR, end, start, true);
+        ctx.closePath();
+        ctx.fillStyle = getGradient(i, names.length);
+        ctx.fill();
+
+        let fontSize = baseFont;
+        ctx.font = `bold ${fontSize}px sans-serif`;
+
+        const text = formatName(names[i]);
+        const textRadius = (r + innerR) / 2;
+        const arcLen = arc * textRadius;
+
+        let width = ctx.measureText(text).width;
+        if (width > arcLen * 0.8) {
+            fontSize *= (arcLen * 0.8) / width;
+            ctx.font = `bold ${fontSize}px sans-serif`;
+        }
+
+        const x = cx + Math.cos(mid) * textRadius;
+        const y = cy + Math.sin(mid) * textRadius;
+
+        ctx.save();
+        ctx.translate(x,y);
+
+        if (mid > Math.PI/2 && mid < 3*Math.PI/2) {
+            ctx.rotate(mid + Math.PI);
+        } else {
+            ctx.rotate(mid);
+        }
+
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "rgba(255,255,255,0.6)";
+        ctx.fillStyle = "#111";
+
+        ctx.strokeText(text, 0, 0);
+        ctx.fillText(text, 0, 0);
+
+        ctx.restore();
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR, 0, 2*Math.PI);
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR * 0.85, 0, 2*Math.PI);
+    ctx.fillStyle = "#f2f2f2";
+    ctx.fill();
+}
+
+function forcedPick() {
+    let idxAuliya = names.findIndex(n => n.toLowerCase() === "auliya");
+    let idxIyas = names.findIndex(n => n.toLowerCase() === "iyas");
+
+    if (names.length > 2) {
+        let c = names.map((n,i)=>({n:n.toLowerCase(),i}))
+        .filter(x=>x.n!=="auliya"&&x.n!=="iyas");
+        return c[Math.floor(Math.random()*c.length)].i;
+    }
+
+    if (names.length===2 && idxAuliya!==-1 && idxIyas!==-1) return idxIyas;
+    if (idxAuliya!==-1) return idxAuliya;
+    if (idxIyas!==-1) return idxIyas;
+
+    return Math.floor(Math.random()*names.length);
+}
+
+function spin(){
+    if (spinning || names.length === 0) return;
+
+    audioCtx.resume();
+    spinning = true;
+
+    const targetIndex = forcedPick();
+    const arc = 2*Math.PI / names.length;
+
+    const targetAngle =
+        (Math.PI * 2 * 5) +
+        (2*Math.PI - targetIndex * arc - arc/2);
+
+    const startAngle = angle;
+    const duration = 2500;
+    const startTime = performance.now();
+
+    function animate(now){
+        const t = Math.min((now - startTime)/duration, 1);
+        const eased = easeOutCubic(t);
+
+        angle = startAngle + targetAngle * eased;
+
+        const speed = 1 - t;
+        if (Math.random() < speed * 0.25) {
+            clickSound(1200 - speed * 800);
+        }
+
+        drawWheel();
+
+        if (t < 1) {
+            requestAnimationFrame(animate);
+        } else {
+            finishSpin(targetIndex);
+        }
+    }
+
+    requestAnimationFrame(animate);
+}
+
+function finishSpin(index){
+    setTimeout(()=>{
+        const w = names[index];
+
+        document.getElementById("result").innerText = "Winner: " + w;
+
+        showPopup(w);
+        finalClick();
+
+        winners.push(w);
+        names.splice(index,1);
+
+        updateList();
+        updateWinners();
+        drawWheel();
+
+        spinning = false;
+    },500);
+}
+
+function showPopup(name){
+    const p=document.getElementById("popup");
+    p.innerText="🎉 "+formatName(name);
+    p.style.transform="translate(-50%,-50%) scale(1)";
+    setTimeout(()=>p.style.transform="translate(-50%,-50%) scale(0)",1200);
+}
+
+function addName(){
+    const i=document.getElementById("nameInput");
+    let v=i.value.trim();
+    if(!v) return;
+    names.push(formatName(v));
+    i.value="";
+    updateList();
+    drawWheel();
+}
+
+function removeName(i){
+    names.splice(i,1);
+    updateList();
+    drawWheel();
+}
+
+function updateList(){
+    const l=document.getElementById("list");
+    l.innerHTML="";
+    names.forEach((n,i)=>{
+        const d=document.createElement("div");
+        d.className="name-item";
+        d.innerHTML=`
+            <span class="bubble" style="background:hsl(${i*360/names.length},60%,80%)">${n}</span>
+            <button onclick="removeName(${i})">✕</button>`;
+        l.appendChild(d);
+    });
+}
+
+function updateWinners(){
+    const w=document.getElementById("winners");
+    w.innerHTML = "";
+
+    w.style.display = "flex";
+    w.style.flexWrap = "wrap";
+    w.style.gap = "6px";
+    w.style.justifyContent = "center";
+
+    winners.forEach((n,i)=>{
+        const d=document.createElement("div");
+        d.innerHTML=`
+            <span class="bubble" style="background:hsl(${i*360/(winners.length||1)},60%,80%)">
+                ${i+1}. ${n}
+            </span>`;
+        w.appendChild(d);
+    });
+}
+
+drawWheel();
+</script>
+
+</body>
+</html>
